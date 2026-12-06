@@ -51,7 +51,7 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           FIREBASE_SERVICE_ACCOUNT_VIDEOS: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_VIDEOS }}
-          JOBS: ${{ inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest' }}${{ inputs.clean_bad_images && ',image-health' || '' }}
+          JOBS: ${{ inputs.clean_bad_images && !contains(inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest', 'image-health') && format('{0},image-health', inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest') || inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest' }}
           CLEAN_BAD_IMAGES: ${{ inputs.clean_bad_images && '1' || '0' }}
           NEWS_PER_RUN: "5"
           CHARACTERS_PER_RUN: "6"
@@ -65,10 +65,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          JOBS_SELECTED: ${{ inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest' }}${{ inputs.clean_bad_images && ',image-health' || '' }}
+          JOBS_SELECTED: ${{ inputs.clean_bad_images && !contains(inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest', 'image-health') && format('{0},image-health', inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest') || inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest' }}
         run: |
           TAIL=$(tail -n 60 update.log 2>/dev/null || echo "لا يوجد سجل")
-          BODY=$(printf 'فشل التحديث التلقائي للمحتوى.\\n\\n**المهام المحددة:** %s\\n**التشغيل:** %s\\n**الوقت:** %s\\n\\n<details><summary>آخر سطور السجل</summary>\\n\\n\\x60\\x60\\x60\\n%s\\n\\x60\\x60\\x60\\n</details>\\n\\nبقيت المهام الأخرى قيد التنفيذ حسب سياسة الفشل الجزئي.' "$JOBS_SELECTED" "$RUN_URL" "$(date -u +'%Y-%m-%d %H:%M UTC')" "$TAIL")
+          BODY=$(printf 'فشل التحديث التلقائي للمحتوى.\\n\\n**المهام المحددة:** %s\\n**التشغيل:** %s\\n**الوقت:** %s\\n\\nآخر سطور السجل:\\n%s\\n\\nبقيت المهام الأخرى قيد التنفيذ حسب سياسة الفشل الجزئي.' "$JOBS_SELECTED" "$RUN_URL" "$(date -u +'%Y-%m-%d %H:%M UTC')" "$TAIL")
           EXISTING=$(gh issue list --repo "$GITHUB_REPOSITORY" --label auto-update-failure --state open --json number --jq '.[0].number')
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --repo "$GITHUB_REPOSITORY" --body "$BODY"
