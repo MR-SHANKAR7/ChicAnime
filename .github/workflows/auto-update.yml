@@ -10,7 +10,7 @@ on:
         default: "news,catalog,anime-characters,characters,wallpapers,digest"
         required: false
       clean_bad_images:
-        description: "حذف سجلات الشخصيات الآلية ذات الصور غير الصالحة (ابدأ بفحص تجريبي دون تفعيل هذا الخيار)"
+        description: "فحص الصور وإصلاحها، وحذف سجلات الشخصيات الآلية غير القابلة للإصلاح"
         type: boolean
         default: false
         required: false
@@ -32,12 +32,15 @@ jobs:
         working-directory: automation
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: automation/package-lock.json
+
       - run: npm ci
+
       - name: اختبارات الأتمتة
         run: npm test
 
@@ -48,7 +51,7 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           FIREBASE_SERVICE_ACCOUNT_VIDEOS: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_VIDEOS }}
-          JOBS: ${{ inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest' }}
+          JOBS: ${{ inputs.clean_bad_images && !contains(inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest', 'image-health') && format('{0},image-health', inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest') || inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest' }}
           CLEAN_BAD_IMAGES: ${{ inputs.clean_bad_images && '1' || '0' }}
           NEWS_PER_RUN: "5"
           CHARACTERS_PER_RUN: "6"
@@ -62,10 +65,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          JOBS_SELECTED: ${{ inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest' }}
+          JOBS_SELECTED: ${{ inputs.clean_bad_images && !contains(inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest', 'image-health') && format('{0},image-health', inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest') || inputs.jobs || 'news,catalog,anime-characters,characters,wallpapers,digest' }}
         run: |
           TAIL=$(tail -n 60 update.log 2>/dev/null || echo "لا يوجد سجل")
-          BODY=$(printf 'فشل التحديث التلقائي للمحتوى.\n\n**المهام المحددة:** %s\n**التشغيل:** %s\n**الوقت:** %s\n\n<details><summary>آخر سطور السجل</summary>\n\n```\n%s\n```\n</details>\n\nلن يُغلق التقرير إلا بعد نجاح مجموعة المهام كاملة.' "$JOBS_SELECTED" "$RUN_URL" "$(date -u +'%Y-%m-%d %H:%M UTC')" "$TAIL")
+          BODY=$(printf 'فشل التحديث التلقائي للمحتوى.\n\n**المهام المحددة:** %s\n**التشغيل:** %s\n**الوقت:** %s\n\nآخر سطور السجل:\n%s\n\nبقيت المهام الأخرى قيد التنفيذ حسب سياسة الفشل الجزئي.' "$JOBS_SELECTED" "$RUN_URL" "$(date -u +'%Y-%m-%d %H:%M UTC')" "$TAIL")
           EXISTING=$(gh issue list --repo "$GITHUB_REPOSITORY" --label auto-update-failure --state open --json number --jq '.[0].number')
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --repo "$GITHUB_REPOSITORY" --body "$BODY"
@@ -74,24 +77,11 @@ jobs:
             gh issue create --repo "$GITHUB_REPOSITORY" --title "⚠️ فشل التحديث التلقائي للمحتوى" --label auto-update-failure --body "$BODY"
           fi
 
-      - name: تنبيه Telegram عند الفشل (اختياري)
-        if: failure() && env.TELEGRAM_BOT_TOKEN != '' && env.TELEGRAM_CHAT_ID != ''
-        env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          MESSAGE=$(printf '⚠️ <b>ChicAnime</b>: فشل التحديث التلقائي للمحتوى.\n%s' "$RUN_URL")
-          curl --fail-with-body --silent --show-error --max-time 20 \
-            -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-            -d "chat_id=${TELEGRAM_CHAT_ID}" -d "parse_mode=HTML" \
-            --data-urlencode "text=${MESSAGE}" > /dev/null
-
-      - name: إغلاق تقارير الفشل بعد نجاح المجموعة كاملة فقط
+      - name: إغلاق تقارير الفشل بعد نجاح التحديث الكامل
         if: success() && (github.event_name == 'schedule' || inputs.jobs == '' || inputs.jobs == 'news,catalog,anime-characters,characters,wallpapers,digest')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for n in $(gh issue list --repo "$GITHUB_REPOSITORY" --label auto-update-failure --state open --json number --jq '.[].number'); do
-            gh issue close "$n" --repo "$GITHUB_REPOSITORY" --comment "نجحت جميع مهام التحديث المحددة في التشغيل الكامل وتم إنهاء خطوة التحديث دون أخطاء. راجع سجل التشغيل للتفاصيل: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            gh issue close "$n" --repo "$GITHUB_REPOSITORY" --comment "نجحت مجموعة التحديث الكاملة. راجع سجل التشغيل: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           done
