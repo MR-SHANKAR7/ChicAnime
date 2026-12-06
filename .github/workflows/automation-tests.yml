@@ -1,0 +1,38 @@
+name: Automation tests
+
+on:
+  pull_request:
+    paths:
+      - "automation/**"
+      - ".github/workflows/auto-update.yml"
+      - ".github/workflows/automation-tests.yml"
+  push:
+    branches: ["main"]
+    paths:
+      - "automation/**"
+      - ".github/workflows/auto-update.yml"
+      - ".github/workflows/automation-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: automation-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: automation
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: automation/package-lock.json
+      - run: npm ci
+      - name: Run automation regression tests
+        run: npm test
