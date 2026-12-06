@@ -60,36 +60,39 @@ test("one failed anime fallback does not stop the next anime from syncing", asyn
     { id: "anime-2", sourceId: "anilist-anime:100", title: "Anime Two", malId: 456, popularity: 10 },
   ];
 
-  await runAnimeCharacters({
-    readAllFn: async (database, node) => node === "anime" ? anime : [],
-    gqlFn: async (_query, { id }) => {
-      if (id === 62218) throw new Error("AniList returned no usable character images");
-      return {
-        Media: {
-          startDate: { year: 2026 },
-          characters: {
-            edges: [{
-              role: "MAIN",
-              node: {
-                id: 99,
-                name: { full: "Working Character" },
-                image: { large: "https://example.com/working.webp" },
-                description: "A test character",
-                dateOfBirth: null,
-              },
-            }],
+  await assert.rejects(
+    runAnimeCharacters({
+      readAllFn: async (_database, node) => node === "anime" ? anime : [],
+      gqlFn: async (_query, { id }) => {
+        if (id === 62218) throw new Error("AniList returned no usable character images");
+        return {
+          Media: {
+            startDate: { year: 2026 },
+            characters: {
+              edges: [{
+                role: "MAIN",
+                node: {
+                  id: 99,
+                  name: { full: "Working Character" },
+                  image: { large: "https://example.com/working.webp" },
+                  description: "A test character",
+                  dateOfBirth: null,
+                },
+              }],
+            },
           },
-        },
-      };
-    },
-    fetchJikanFn: async () => { throw new Error("fetch failed"); },
-    validateImageFn: async () => true,
-    translateManyFn: async (values) => values,
-    stripHtmlFn: (value) => value,
-    pushFn: async (_database, _node, record) => { pushed.push(record); },
-    updateFn: async (_database, path, data) => { updated.push({ path, data }); },
-    sleepFn: async () => {},
-  });
+        };
+      },
+      fetchJikanFn: async () => { throw new Error("fetch failed"); },
+      validateImageFn: async () => true,
+      translateManyFn: async (values) => values,
+      stripHtmlFn: (value) => value,
+      pushFn: async (_database, _node, record) => { pushed.push(record); },
+      updateFn: async (_database, path, data) => { updated.push({ path, data }); },
+      sleepFn: async () => {},
+    }),
+    /Anime One: Jikan fallback failed/,
+  );
 
   assert.equal(pushed.length, 1);
   assert.equal(pushed[0].anime, "Anime Two");
