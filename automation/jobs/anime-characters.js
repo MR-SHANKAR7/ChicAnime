@@ -47,6 +47,7 @@ export async function runAnimeCharacters({
     .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
     .slice(0, ANIME_PER_RUN);
   const existing = new Set((await readAllFn("gallery", "images")).map((i) => i.sourceId).filter(Boolean));
+  const deferred = [];
   console.log(`شخصيات الأنميات: ${pending.length} أنمي بانتظار المزامنة`);
 
   for (const anime of pending) {
@@ -66,7 +67,9 @@ export async function runAnimeCharacters({
       edges = edges.map((edge) => ({ ...edge, sourceId: `anilist-char:${edge.node.id}` }));
     } catch (error) {
       if (!anime.malId) {
-        console.warn(`[anime-characters] تعذر جلب شخصيات ${anime.title} من AniList ولا يوجد MAL ID للمصدر البديل؛ سيبقى الأنمي معلقًا للمحاولة القادمة: ${error.message}`);
+        const reason = `${anime.title}: AniList unavailable and no MAL ID exists for Jikan fallback`;
+        deferred.push(reason);
+        console.warn(`[anime-characters] ${reason}; سيبقى الأنمي معلقًا للمحاولة القادمة: ${error.message}`);
         await sleepFn(700);
         continue;
       }
@@ -76,6 +79,7 @@ export async function runAnimeCharacters({
       try {
         fallback = await fetchJikanFn(anime.malId);
       } catch (fallbackError) {
+        deferred.push(`${anime.title}: Jikan fallback failed: ${fallbackError.message}`);
         console.warn(`[anime-characters] فشل Jikan مع ${anime.title}؛ سيبقى الأنمي معلقًا للمحاولة القادمة دون إيقاف بقية الأنميات: ${fallbackError.message}`);
         await sleepFn(700);
         continue;
@@ -86,6 +90,7 @@ export async function runAnimeCharacters({
         if (await validateImageFn(character.image)) usableFallback.push(character);
       }
       if (!usableFallback.length) {
+        deferred.push(`${anime.title}: Jikan returned no usable character images`);
         console.warn(`[anime-characters] لم يعثر Jikan على صور صالحة لـ ${anime.title}؛ سيبقى الأنمي معلقًا للمحاولة القادمة.`);
         await sleepFn(700);
         continue;
@@ -136,5 +141,9 @@ export async function runAnimeCharacters({
     });
     console.log(`أُضيفت ${fresh.length} شخصية لـ ${animeTitle} (المصدر: ${source})`);
     await sleepFn(700);
+  }
+
+  if (deferred.length) {
+    throw new Error(`تعذرت مزامنة ${deferred.length} من الأنميات؛ بقيت معلقة لإعادة المحاولة: ${deferred.join(" | ")}`);
   }
 }
