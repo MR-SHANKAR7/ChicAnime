@@ -56,16 +56,29 @@ export async function runAnimeCharacters() {
       edges = edges.map((edge) => ({ ...edge, sourceId: `anilist-char:${edge.node.id}` }));
     } catch (error) {
       if (!anime.malId) {
-        throw new Error(`AniList character lookup failed for ${anime.title}, and no MAL ID is saved for fallback: ${error.message}`);
+        console.warn(`[anime-characters] تعذر جلب شخصيات ${anime.title} من AniList ولا يوجد MAL ID للمصدر البديل؛ سيبقى الأنمي معلقًا للمحاولة القادمة: ${error.message}`);
+        await sleep(700);
+        continue;
       }
+
       console.warn(`AniList characters unavailable for ${anime.title}; trying Jikan: ${error.message}`);
-      const fallback = await fetchJikanAnimeCharacters(anime.malId);
+      let fallback;
+      try {
+        fallback = await fetchJikanAnimeCharacters(anime.malId);
+      } catch (fallbackError) {
+        console.warn(`[anime-characters] فشل Jikan مع ${anime.title}؛ سيبقى الأنمي معلقًا للمحاولة القادمة دون إيقاف بقية الأنميات: ${fallbackError.message}`);
+        await sleep(700);
+        continue;
+      }
+
       const usableFallback = [];
       for (const character of fallback) {
         if (await isUsableImage(character.image)) usableFallback.push(character);
       }
       if (!usableFallback.length) {
-        throw new Error(`Jikan returned no usable character images for ${anime.title}; leaving this anime pending for a later retry.`);
+        console.warn(`[anime-characters] لم يعثر Jikan على صور صالحة لـ ${anime.title}؛ سيبقى الأنمي معلقًا للمحاولة القادمة.`);
+        await sleep(700);
+        continue;
       }
       source = "Jikan";
       edges = usableFallback.slice(0, CHARACTERS_PER_ANIME).map((character) => ({
