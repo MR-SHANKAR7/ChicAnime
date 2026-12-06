@@ -23,20 +23,30 @@ const MONTHS_AR = ["", "يناير", "فبراير", "مارس", "أبريل", "
 const ROLE_AR = { MAIN: "رئيسية", SUPPORTING: "مساندة", BACKGROUND: "ثانوية" };
 const JIKAN_ROLE_AR = { Main: "رئيسية", Supporting: "مساندة" };
 
-async function filterUsableEdges(edges) {
+async function filterUsableEdges(edges, validateImage = isUsableImage) {
   const valid = [];
   for (const edge of edges) {
-    if (edge.node.image?.large && await isUsableImage(edge.node.image.large)) valid.push(edge);
+    if (edge.node.image?.large && await validateImage(edge.node.image.large)) valid.push(edge);
   }
   return valid;
 }
 
-export async function runAnimeCharacters() {
-  const pending = (await readAll("videos", "anime"))
+export async function runAnimeCharacters({
+  readAllFn = readAll,
+  pushFn = push,
+  updateFn = update,
+  gqlFn = gql,
+  fetchJikanFn = fetchJikanAnimeCharacters,
+  validateImageFn = isUsableImage,
+  translateManyFn = toArabicMany,
+  stripHtmlFn = stripHtml,
+  sleepFn = sleep,
+} = {}) {
+  const pending = (await readAllFn("videos", "anime"))
     .filter((a) => a.sourceId?.startsWith("anilist-anime:") && !a.charactersSynced)
     .sort((a, b) => (b.popularity || 0) - (a.popularity || 0))
     .slice(0, ANIME_PER_RUN);
-  const existing = new Set((await readAll("gallery", "images")).map((i) => i.sourceId).filter(Boolean));
+  const existing = new Set((await readAllFn("gallery", "images")).map((i) => i.sourceId).filter(Boolean));
   console.log(`شخصيات الأنميات: ${pending.length} أنمي بانتظار المزامنة`);
 
   for (const anime of pending) {
@@ -46,10 +56,10 @@ export async function runAnimeCharacters() {
     let source = "AniList";
 
     try {
-      const result = await gql(QUERY, { id, perPage: CHARACTERS_PER_ANIME });
+      const result = await gqlFn(QUERY, { id, perPage: CHARACTERS_PER_ANIME });
       Media = result.Media;
       edges = Media?.characters?.edges || [];
-      edges = await filterUsableEdges(edges);
+      edges = await filterUsableEdges(edges, validateImageFn);
       if (!edges.length) {
         throw new Error("AniList returned no usable character images");
       }
@@ -57,27 +67,27 @@ export async function runAnimeCharacters() {
     } catch (error) {
       if (!anime.malId) {
         console.warn(`[anime-characters] تعذر جلب شخصيات ${anime.title} من AniList ولا يوجد MAL ID للمصدر البديل؛ سيبقى الأنمي معلقًا للمحاولة القادمة: ${error.message}`);
-        await sleep(700);
+        await sleepFn(700);
         continue;
       }
 
       console.warn(`AniList characters unavailable for ${anime.title}; trying Jikan: ${error.message}`);
       let fallback;
       try {
-        fallback = await fetchJikanAnimeCharacters(anime.malId);
+        fallback = await fetchJikanFn(anime.malId);
       } catch (fallbackError) {
         console.warn(`[anime-characters] فشل Jikan مع ${anime.title}؛ سيبقى الأنمي معلقًا للمحاولة القادمة دون إيقاف بقية الأنميات: ${fallbackError.message}`);
-        await sleep(700);
+        await sleepFn(700);
         continue;
       }
 
       const usableFallback = [];
       for (const character of fallback) {
-        if (await isUsableImage(character.image)) usableFallback.push(character);
+        if (await validateImageFn(character.image)) usableFallback.push(character);
       }
       if (!usableFallback.length) {
         console.warn(`[anime-characters] لم يعثر Jikan على صور صالحة لـ ${anime.title}؛ سيبقى الأنمي معلقًا للمحاولة القادمة.`);
-        await sleep(700);
+        await sleepFn(700);
         continue;
       }
       source = "Jikan";
@@ -95,13 +105,13 @@ export async function runAnimeCharacters() {
     }
 
     const fresh = edges.filter((edge) => edge.node.image?.large && !existing.has(edge.sourceId));
-    const names = await toArabicMany(fresh.map((edge) => edge.node.name.full));
-    const details = await toArabicMany(fresh.map((edge) => stripHtml(edge.node.description || "").slice(0, 1200)));
+    const names = await translateManyFn(fresh.map((edge) => edge.node.name.full));
+    const details = await translateManyFn(fresh.map((edge) => stripHtmlFn(edge.node.description || "").slice(0, 1200)));
     const animeTitle = anime.title;
 
     for (const [i, edge] of fresh.entries()) {
       const c = edge.node;
-      await push("gallery", "images", {
+      await pushFn("gallery", "images", {
         title: `${names[i]} - ${c.name.full}`,
         anime: animeTitle,
         animeId: anime.id,
@@ -119,12 +129,12 @@ export async function runAnimeCharacters() {
       existing.add(edge.sourceId);
     }
 
-    await update("videos", `anime/${anime.id}`, {
+    await updateFn("videos", `anime/${anime.id}`, {
       charactersSynced: true,
       charactersSource: source,
       charactersSyncedAt: new Date().toISOString(),
     });
     console.log(`أُضيفت ${fresh.length} شخصية لـ ${animeTitle} (المصدر: ${source})`);
-    await sleep(700);
+    await sleepFn(700);
   }
 }
